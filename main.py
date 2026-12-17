@@ -379,10 +379,11 @@ def format_question_for_telegram(text):
     s = normalize_newlines(text)
     
     # Ensure double newline before Statement-I, Statement-II, Statement-III, etc.
-    s = re.sub(r'([^\n])\n+(Statement-[I|V|X]+:)', r'\1\n\n\2', s, flags=re.IGNORECASE)
+    s = re.sub(r'([^\n])\n+((?:\*\*)?Statement-[IVX]+(?:\*\*)?[:\s])', r'\1\n\n\2', s, flags=re.IGNORECASE)
     
-    # Ensure double newline before numbered statements: 1., 2., 3., 4.
+    # Ensure double newline before numbered statements or pair-matching rows: 1., 2., 3., 4. / Pair 1 / Row I
     s = re.sub(r'([^\n])\n+([1-9]\.\s+)', r'\1\n\n\2', s)
+    s = re.sub(r'([^\n])\n+((?:Pair|Row)\s+[1-9IVX]+[:\s])', r'\1\n\n\2', s, flags=re.IGNORECASE)
     
     # Ensure double newline before common UPSC concluding prompts:
     s = re.sub(
@@ -407,7 +408,13 @@ def truncate(text, limit=100):
         return ""
     text = normalize_newlines(text)
     text = re.sub(r'\s+', ' ', text).strip()
-    return text if len(text) <= limit else text[:limit - 3] + "..."
+    if len(text) <= limit:
+        return text
+    cut = text[:limit - 3]
+    last_space = cut.rfind(' ')
+    if last_space >= int(limit * 0.55):
+        cut = cut[:last_space]
+    return cut + "..."
 
 def stylize_name_squared(input_str: str) -> str:
     """
@@ -632,19 +639,24 @@ def fetch_questions(date_key=None):
                 valid_questions = []
                 for q in qs:
                     opts = q.get("options", [])
-                    clean_correct = str(q.get("answer", "A")).strip().upper()
-                    if len(clean_correct) > 1 and clean_correct[0] in "ABCD":
-                        clean_correct = clean_correct[0]
+                    clean_opts = [
+                        re.sub(r'^(?:Option\s*)?[\(\[]?[A-D][\)\].:]\s*', '', str(o or '').strip(), flags=re.IGNORECASE)
+                        for o in opts
+                    ]
+                    raw_ans = str(q.get("answer", "A")).strip()
+                    ans_match = re.search(r'(?:Option\s*)?[\(\[]?([A-D])[\)\]\.:]?', raw_ans, flags=re.IGNORECASE)
+                    clean_correct = ans_match.group(1).upper() if ans_match else "A"
                     row_fmt = {
                         "date": c_date.strftime("%d-%m-%Y"),
                         "topic": "Daily Current Affairs",
                         "question": q.get("question", ""),
-                        "option_a": (opts[0] if len(opts) > 0 else "").strip() or "Option A",
-                        "option_b": (opts[1] if len(opts) > 1 else "").strip() or "Option B",
-                        "option_c": (opts[2] if len(opts) > 2 else "").strip() or "Option C",
-                        "option_d": (opts[3] if len(opts) > 3 else "").strip() or "Option D",
+                        "option_a": (clean_opts[0] if len(clean_opts) > 0 else "") or "Option A",
+                        "option_b": (clean_opts[1] if len(clean_opts) > 1 else "") or "Option B",
+                        "option_c": (clean_opts[2] if len(clean_opts) > 2 else "") or "Option C",
+                        "option_d": (clean_opts[3] if len(clean_opts) > 3 else "") or "Option D",
                         "correct_option": clean_correct,
                         "explanation": q.get("explanation", ""),
+                        "difficulty": q.get("difficulty", ""),
                         "source": q.get("sourceArticleTitle", "Vyasify Current Affairs"),
                         "time": default_t,
                         "_time": default_t,
@@ -1013,9 +1025,12 @@ def send_question(context: CallbackContext, uid):
     s["locked"] = False
     q = s["questions"][s["index"]]
     
+    diff_label = str(q.get("difficulty", "") or "").strip()
+    diff_tag = f"  [{html.escape(diff_label)}]" if diff_label else ""
+
     context.bot.send_message(
         uid,
-        f"<b>Q{s['index'] + 1}.</b> {clean_text(q['question'])}",
+        f"<b>Q{s['index'] + 1}.</b>{diff_tag}\n\n{format_question_for_telegram(q['question'])}",
         parse_mode=ParseMode.HTML,
         reply_markup=skip_keyboard(s["index"])
     )
@@ -1773,8 +1788,10 @@ def post_group_quiz(bot, chat_id, questions, date_key, posting_msg_id=None):
         clean_q_formatted = format_question_for_telegram(q.get('question', ''))
         raw_exp_text = q.get('explanation', '') or ''
         clean_exp_formatted = format_explanation_for_telegram(raw_exp_text) if raw_exp_text else ''
+        diff_label = str(q.get("difficulty", "") or "").strip()
+        diff_badge = f" · <i>{html.escape(diff_label)}</i>" if diff_label else ""
 
-        question_post_text = f"📝 <b>QUESTION {idx+1}</b>\n\n{clean_q_formatted}"
+        question_post_text = f"📝 <b>QUESTION {idx+1}</b>{diff_badge}\n\n{clean_q_formatted}"
 
         try:
             q_msg = safe_send_message(
