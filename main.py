@@ -89,6 +89,7 @@ DEFAULT_CORRECT_MARK = 2.0
 DEFAULT_WRONG_MARK = 0.33
 DEFAULT_TIME = 90
 DEFAULT_CYCLE_HOUR = 9  # Updates at 09:00 AM IST
+IST = timezone(timedelta(hours=5, minutes=30))
 
 # File to save local fallback leaderboard
 LEADERBOARD_FILE = "leaderboard.json"
