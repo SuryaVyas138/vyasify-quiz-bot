@@ -1,0 +1,18 @@
+# Python bytecode & virtualenvs
+__pycache__/
+*.pyc
+*.pyo
+venv/
+.venv/
+
+# Secrets & environment
+.env
+.env.*
+*.env
+
+# Runtime bot state & PII files (never commit)
+users.json
+group_answers.json
+leaderboard.json
+channel_target.json
+*.log

@@ -62,7 +62,18 @@ except ImportError:
 BOT_TOKEN = os.environ.get("BOT_TOKEN")
 if not BOT_TOKEN:
     raise RuntimeError("BOT_TOKEN environment variable not set. Please set it in systemd or environment.")
+# Dedicated shared secret for calling Vyasify Web API (NEVER reuse/transmit BOT_TOKEN in HTTP headers)
+TELEGRAM_BOT_API_SECRET = os.environ.get("TELEGRAM_BOT_API_SECRET", "").strip()
+ALLOWED_CHANNEL_IDS = {
+    s.strip() for s in os.environ.get("ALLOWED_CHANNEL_IDS", "").split(",") if s.strip()
+}
 ADMIN_ID = 2053638316
+
+def _bot_api_headers():
+    headers = {"Content-Type": "application/json"}
+    if TELEGRAM_BOT_API_SECRET:
+        headers["x-bot-secret"] = TELEGRAM_BOT_API_SECRET
+    return headers
 
 # API Endpoints for Dynamic Settings & Leaderboard Sync
 CONFIG_API_URL = os.environ.get("CONFIG_API_URL", "https://vyasify.in/api/telegram-bot/config")
@@ -234,7 +245,7 @@ def get_bot_config():
         return _cached_config
     
     try:
-        res = requests.get(CONFIG_API_URL, timeout=4)
+        res = requests.get(CONFIG_API_URL, headers=_bot_api_headers(), timeout=4)
         if res.status_code == 200:
             data = res.json()
             if data.get("success") and "config" in data:
@@ -1215,6 +1226,7 @@ def finish_quiz(context: CallbackContext, uid):
                 "time": int(duration),
                 "platform": "telegram"
             },
+            headers=_bot_api_headers(),
             timeout=4
         )
     except Exception as e:
@@ -1518,10 +1530,7 @@ def sync_group_answer_to_api(uid_str, date_key, q_index, poll_id, selected_idx):
             "selected": selected_idx,
         }
         try:
-            headers = {"Content-Type": "application/json"}
-            if BOT_TOKEN:
-                headers["x-bot-secret"] = BOT_TOKEN
-            requests.post(api_url, json=payload, headers=headers, timeout=5)
+            requests.post(api_url, json=payload, headers=_bot_api_headers(), timeout=5)
         except Exception as err:
             print(f"[GroupAnswers] API sync warning ({poll_id}): {err}")
 
@@ -1586,12 +1595,18 @@ def get_saved_channel_id():
 
 def save_channel_target(channel_id):
     """Persists channel ID or username so bot knows where to post quizzes automatically."""
+    cid = str(channel_id).strip()
+    if ALLOWED_CHANNEL_IDS and cid not in ALLOWED_CHANNEL_IDS:
+        print(f"[ChannelTarget] Rejected unauthorized channel target: {cid}")
+        return False
     try:
         with open(CHANNEL_TARGET_FILE, "w", encoding="utf-8") as f:
-            json.dump({"channel_id": str(channel_id).strip(), "updated_at": datetime.now(timezone.utc).isoformat()}, f, indent=2)
-        print(f"[ChannelTarget] Saved active target channel: {channel_id}")
+            json.dump({"channel_id": cid, "updated_at": datetime.now(timezone.utc).isoformat()}, f, indent=2)
+        print(f"[ChannelTarget] Saved active target channel: {cid}")
+        return True
     except Exception as e:
         print(f"[ChannelTarget] Save error: {e}")
+        return False
 
 def is_group_admin(bot, chat_id, user_id, sender_chat_id=None):
     """Returns True if user_id is a Telegram group admin/creator, anonymous channel admin, OR bot admin."""
